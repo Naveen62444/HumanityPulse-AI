@@ -22,6 +22,20 @@ def load_news():
 def load_relief(appname):
     return relief_reports(get_json(RELIEF,{'appname':appname,'limit':20,'profile':'list','sort[]':'date:desc'}))
 
+from nearby import nearby_events
+from local_floods import FLOODS_URL, flood_warnings
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_floods(): return flood_warnings(get_json(FLOODS_URL))
+
+st.sidebar.header('📍 Near me')
+st.sidebar.caption('Default: central London. Change the coordinates to your area. Your location is not automatically collected.')
+lat=st.sidebar.number_input('Latitude', min_value=-90.0,max_value=90.0,value=51.5074,format='%.4f')
+lon=st.sidebar.number_input('Longitude', min_value=-180.0,max_value=180.0,value=-0.1278,format='%.4f')
+radius=st.sidebar.slider('Search radius (km)',10,1000,100,10)
+view=st.sidebar.radio('Map view',['Nearby','Worldwide'],horizontal=True)
+st.sidebar.caption('Near me filters mapped event points. It is not a full list of every local emergency or news story.')
+
 if st.button('Refresh available feeds'):
     st.cache_data.clear()
 
@@ -30,7 +44,12 @@ for label,fn in [('USGS earthquakes',load_usgs),('GDACS multi-hazard',load_gdacs
     try: feeds.extend(fn())
     except Exception as e:errors.append(f'{label} unavailable: {type(e).__name__}')
 
-st.subheader('Official-source disaster events')
+try:
+    feeds.extend(load_floods())
+except Exception as e:
+    errors.append(f'Environment Agency flood warnings unavailable: {type(e).__name__}')
+
+st.subheader('Disaster events and nearby alerts')
 st.caption('USGS earthquake records include automatic preliminary observations; GDACS alert levels are impact classifications. Neither implies confirmed humanitarian shortages.')
 if errors:
     for err in errors:st.warning(err)
@@ -38,18 +57,26 @@ if feeds:
     kinds=sorted({x['type'] for x in feeds})
     selected=st.multiselect('Filter event types',kinds,default=kinds)
     events=[x for x in feeds if x['type'] in selected]
+    if view=='Nearby':
+        events=nearby_events(events,lat,lon,radius)
+    st.caption(f'Viewing {view.lower()} events' + (f' within {radius} km of ({lat:.4f}, {lon:.4f})' if view=='Nearby' else ''))
     st.metric('Events displayed',len(events))
-    st.map(pd.DataFrame(events)[['lat','lon']],size=45)
+    if events:
+        st.map(pd.DataFrame(events)[['lat','lon']],size=45)
+    else:
+        st.info('No matching mapped events in this area from the connected feeds. This does not mean the area is safe.')
     for event in events[:60]:
         with st.expander(f"{event['source']} | {event['title']} | {event['level']}"):
             st.write('Event type:',event['type'],'| Updated/event time:',event['time'] or 'Not supplied')
             st.write('Source status:',event['status'])
+            if 'distance_km' in event: st.write('Approximate distance from selected location:',event['distance_km'],'km')
             if event['url']:st.markdown(f"[Open original source]({event['url']})")
             st.info('Affected-area boundaries and actual resource needs are not inferred from a point marker.')
 else:
     st.info('No live event data available. Check the network and refresh. No sample events are presented as live.')
 
 st.subheader('Recent disaster-related news (context, not verified alerts)')
+st.caption('News is a global feed and is NOT filtered by distance; article locations are not geocoded.')
 try:
     news=load_news()
     for a in news[:25]:
@@ -83,4 +110,6 @@ if matching:
     st.error(f'{len(matching)} currently fetched earthquake record(s) meet your chosen threshold. Check source links and timestamps.')
 else:st.success('No currently fetched USGS events meet this filter, or the feed is unavailable.')
 st.caption('Alerts appear only while this page is open/refreshed. No background notifications, SMS, push alerts or continuous monitoring are implemented.')
-st.caption('Data retrieved: '+datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')+' | Data sources: USGS, GDACS, GDELT; optional ReliefWeb.')
+st.caption('Data retrieved: '+datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')+' | Data sources: USGS, GDACS, Environment Agency (England), GDELT; optional ReliefWeb.')
+
+st.caption('Contains Environment Agency flood and river level data from the real-time data API (Beta). This data may not be suitable for safety-critical decisions. For UK emergencies follow official local advice.')

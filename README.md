@@ -88,3 +88,13 @@ Always show source, event time and retrieval time. Avoid treating headlines as i
 
 ## License
 MIT for original project code; third-party data retain their original terms.
+
+## v0.4: Near Me website mode
+
+The Streamlit application now has a **Near me** sidebar. It starts at central London (51.5074, -0.1278); users can set their own latitude and longitude and a radius from 10 to 1,000 km. Choose **Nearby** or **Worldwide**. Mapped USGS earthquakes, GDACS events and England Environment Agency flood notices are filtered by approximate great-circle distance and displayed with source links and timestamps. The map pin represents an event or flood-area reference point, **not the affected boundary**. A warning area can intersect your location even if its point falls outside the radius, so always check official warnings directly.
+
+The news feed remains **global**; its headlines are not automatically geolocated. This app does not yet show every nearby event, road closure, crime, weather warning, local incident or available shelter. It does not collect browser GPS or send background alerts. If no events appear, that does not establish safety.
+
+**England flood data:** Environment Agency real-time flood monitoring API (Beta), https://environment.data.gov.uk/flood-monitoring/doc/reference . Contains Environment Agency flood and river level data from the real-time data API (Beta). This feed is not suitable as a sole safety-critical warning channel. Consult https://check-for-flooding.service.gov.uk/ for authoritative flood guidance.
+
+To run: `pip install -r requirements.txt` then `streamlit run app.py`. To test: `pytest -q`. Internet access is needed for live feeds. To deploy publicly, use Streamlit Community Cloud or a host capable of running Streamlit; do not commit secrets or API credentials.
