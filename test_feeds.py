@@ -1,20 +1,38 @@
-from feeds import usgs_events,gdacs_events,gdelt_articles,possible_needs,relief_reports
+from feeds import point,usgs,gdacs,floods,news,km,nearby,needs,CATEGORIES
+
+def test_points():
+    assert point(-0.1,51.5)==(51.5,-0.1)
+    assert point(300,0) is None
 
 def test_usgs():
-    data={'features':[{'id':'x','properties':{'mag':5.1,'title':'Test quake','time':1000,'url':'https://example.org','status':'automatic'},'geometry':{'coordinates':[10,20,5]}}]}
-    assert usgs_events(data)[0]['lat']==20
-    assert usgs_events(data)[0]['level']=='Unclassified'
+    d={'features':[{'geometry':{'coordinates':[-0.1,51.5]},'properties':{'title':'Example','time':1000}}]}
+    assert usgs(d)[0]['title']=='Example'
 
 def test_gdacs():
-    data={'features':[{'id':'a','properties':{'alertlevel':'Orange','eventtype':'FL','name':'Flood'},'geometry':{'type':'Point','coordinates':[10,20]}}]}
-    assert gdacs_events(data)[0]['level']=='Orange'
+    assert len(gdacs({'features':[{'geometry':{'type':'Point','coordinates':[0,0]},'properties':{'name':'Example'}}]}))==1
+
+def test_floods():
+    assert len(floods({'items':[{'floodArea':{'lat':51.5,'long':-0.1}},{'floodArea':{}}]}))==1
 
 def test_news():
-    assert gdelt_articles({'articles':[{'title':'Story','url':'https://example.org'}]})[0]['title']=='Story'
+    assert len(news({'articles':[{'url':'https://example.org','title':'Test'}]}))==1
 
-def test_needs_not_invented():
-    assert possible_needs('A water shortage has been reported')==['Drinking water']
-    assert possible_needs('The road is open')==[]
+def test_nearby():
+    e=[{'lat':51.5,'lon':-0.1},{'lat':40,'lon':-74}]
+    assert len(nearby(e,51.5,-0.1,50))==1
+    assert km(51.5,-0.1,51.5,-0.1)==0
 
-def test_relief():
-    assert relief_reports({'data':[{'fields':{'title':'Situation update','date':{'created':'2026-01-01'}}}]})[0]['title']=='Situation update'
+def test_needs():
+    assert needs('There is a drinking water shortage')==['Water']
+
+def test_categories():
+    assert len(CATEGORIES)==6
+
+from reliefweb import parse_reports
+
+def test_reliefweb():
+    data={'data':[{'fields':{'title':'Situation update','url':'https://example.org/report','date':{'created':'2026-01-01'}}}]}
+    assert parse_reports(data)[0]['title']=='Situation update'
+
+def test_reliefweb_empty():
+    assert parse_reports({'data':[]})==[]

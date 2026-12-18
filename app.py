@@ -1,115 +1,85 @@
-"""CrisisMap AI: official disaster feeds and contextual news, not an emergency service."""
+"""HumanityPulse AI: source-linked global crisis awareness dashboard."""
 import os
-from datetime import datetime,timezone
+from datetime import datetime, timezone
+from reliefweb import fetch_reports
 import pandas as pd
 import streamlit as st
-from feeds import (USGS,GDACS,GDELT,RELIEF,get_json,usgs_events,gdacs_events,
-                   gdelt_articles,relief_reports,possible_needs)
-
-st.set_page_config(page_title='CrisisMap AI',page_icon='🌍',layout='wide')
-st.title('🌍 CrisisMap AI')
-st.caption('Live disaster awareness, source-linked reporting and humanitarian needs review. Not an emergency warning service.')
+from feeds import USGS,GDACS,FLOODS,GDELT,CATEGORIES,get_json,usgs,gdacs,floods,news,nearby,needs
+st.set_page_config(page_title='HumanityPulse AI',page_icon='🌍',layout='wide')
+st.title('🌍 HumanityPulse AI')
+st.caption('A clearer picture when the world feels uncertain.')
+st.markdown('**Every Crisis Matters. Every Life Counts.**')
+st.info('Information awareness prototype, not an emergency service. News reports are not official alerts; confirm instructions with local authorities.')
 
 @st.cache_data(ttl=600,show_spinner=False)
-def load_usgs(): return usgs_events(get_json(USGS))
+def official_events():
+    results=[];errors=[]
+    for label,url,parse in [('USGS',USGS,usgs),('GDACS',GDACS,gdacs),('Environment Agency',FLOODS,floods)]:
+        try:results.extend(parse(get_json(url)))
+        except Exception as exc:errors.append(f'{label} unavailable ({type(exc).__name__})')
+    return results,errors
+
 @st.cache_data(ttl=900,show_spinner=False)
-def load_gdacs(): return gdacs_events(get_json(GDACS))
-@st.cache_data(ttl=900,show_spinner=False)
-def load_news():
-    return gdelt_articles(get_json(GDELT,{'query':'(earthquake OR flood OR wildfire OR cyclone OR hurricane OR disaster)',
-                                         'mode':'artlist','format':'json','timespan':'24h','maxrecords':40}))
-@st.cache_data(ttl=1800,show_spinner=False)
-def load_relief(appname):
-    return relief_reports(get_json(RELIEF,{'appname':appname,'limit':20,'profile':'list','sort[]':'date:desc'}))
+def category_news(category):
+    return news(get_json(GDELT,{'query':CATEGORIES[category],'mode':'artlist','format':'json','timespan':'24h','maxrecords':35}))
 
-from nearby import nearby_events
-from local_floods import FLOODS_URL, flood_warnings
+st.sidebar.header('📍 Location and filters')
+lat=st.sidebar.number_input('Latitude',min_value=-90.0,max_value=90.0,value=51.5074,format='%.4f')
+lon=st.sidebar.number_input('Longitude',min_value=-180.0,max_value=180.0,value=-0.1278,format='%.4f')
+radius=st.sidebar.slider('Radius (km)',10,1000,100,10)
+view=st.sidebar.radio('Map scope',['Nearby','Worldwide'])
+selected=st.sidebar.multiselect('Crisis topics',list(CATEGORIES),default=list(CATEGORIES))
+if st.sidebar.button('Refresh feeds'):st.cache_data.clear()
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_floods(): return flood_warnings(get_json(FLOODS_URL))
+st.header('What is happening on the map?')
+events,errors=official_events()
+for error in errors:st.warning(error)
+shown=[e for e in events if e['category'] in selected]
+if view=='Nearby':shown=nearby(shown,lat,lon,radius)
+a,b=st.columns(2)
+a.metric('Mapped events in selected view',len(shown))
+b.metric('Feed issues',len(errors))
+if shown:
+    st.map(pd.DataFrame(shown)[['lat','lon']])
+    for event in shown[:100]:
+        with st.expander(f"{event['source']} · {event['title']}"):
+            st.write('Category:',event['category'],'| Type:',event['type'])
+            st.write('Status:',event['status'],'| Time:',event['date'] or 'Not provided')
+            if 'distance_km' in event:st.write('Approximate distance:',event['distance_km'],'km')
+            if event['url']:st.link_button('Original source',event['url'])
+else:st.info('No matching mapped reports returned. This does not mean the area is safe.')
+st.caption('Pins are event/reference points, not affected-area boundaries. Flood data covers England only. No browser GPS is collected.')
 
-st.sidebar.header('📍 Near me')
-st.sidebar.caption('Default: central London. Change the coordinates to your area. Your location is not automatically collected.')
-lat=st.sidebar.number_input('Latitude', min_value=-90.0,max_value=90.0,value=51.5074,format='%.4f')
-lon=st.sidebar.number_input('Longitude', min_value=-180.0,max_value=180.0,value=-0.1278,format='%.4f')
-radius=st.sidebar.slider('Search radius (km)',10,1000,100,10)
-view=st.sidebar.radio('Map view',['Nearby','Worldwide'],horizontal=True)
-st.sidebar.caption('Near me filters mapped event points. It is not a full list of every local emergency or news story.')
+st.header('Beyond natural disasters: what is being reported?')
+st.caption('News indexed by GDELT. Topic matching is query-based, not verified event classification. Articles are global, not distance-filtered, and may duplicate or misclassify stories.')
+for category in selected:
+    with st.expander(f'📰 {category}',expanded=(category==selected[0] if selected else False)):
+        try:
+            articles=category_news(category)
+            if not articles:st.write('No matching reports returned in the selected feed window.')
+            for item in articles[:20]:
+                st.markdown(f"- [{item['title']}]({item['url']}) · {item['source']} · {item['date']}")
+        except Exception as exc:st.warning(f'Feed unavailable ({type(exc).__name__})')
 
-if st.button('Refresh available feeds'):
-    st.cache_data.clear()
-
-feeds=[]; errors=[]
-for label,fn in [('USGS earthquakes',load_usgs),('GDACS multi-hazard',load_gdacs)]:
-    try: feeds.extend(fn())
-    except Exception as e:errors.append(f'{label} unavailable: {type(e).__name__}')
-
-try:
-    feeds.extend(load_floods())
-except Exception as e:
-    errors.append(f'Environment Agency flood warnings unavailable: {type(e).__name__}')
-
-st.subheader('Disaster events and nearby alerts')
-st.caption('USGS earthquake records include automatic preliminary observations; GDACS alert levels are impact classifications. Neither implies confirmed humanitarian shortages.')
-if errors:
-    for err in errors:st.warning(err)
-if feeds:
-    kinds=sorted({x['type'] for x in feeds})
-    selected=st.multiselect('Filter event types',kinds,default=kinds)
-    events=[x for x in feeds if x['type'] in selected]
-    if view=='Nearby':
-        events=nearby_events(events,lat,lon,radius)
-    st.caption(f'Viewing {view.lower()} events' + (f' within {radius} km of ({lat:.4f}, {lon:.4f})' if view=='Nearby' else ''))
-    st.metric('Events displayed',len(events))
-    if events:
-        st.map(pd.DataFrame(events)[['lat','lon']],size=45)
-    else:
-        st.info('No matching mapped events in this area from the connected feeds. This does not mean the area is safe.')
-    for event in events[:60]:
-        with st.expander(f"{event['source']} | {event['title']} | {event['level']}"):
-            st.write('Event type:',event['type'],'| Updated/event time:',event['time'] or 'Not supplied')
-            st.write('Source status:',event['status'])
-            if 'distance_km' in event: st.write('Approximate distance from selected location:',event['distance_km'],'km')
-            if event['url']:st.markdown(f"[Open original source]({event['url']})")
-            st.info('Affected-area boundaries and actual resource needs are not inferred from a point marker.')
-else:
-    st.info('No live event data available. Check the network and refresh. No sample events are presented as live.')
-
-st.subheader('Recent disaster-related news (context, not verified alerts)')
-st.caption('News is a global feed and is NOT filtered by distance; article locations are not geocoded.')
-try:
-    news=load_news()
-    for a in news[:25]:
-        st.markdown(f"- [{a['title']}]({a['url']}) · {a['source']} · {a['date']}")
-    if not news:st.info('No matching news returned.')
-except Exception as e:st.warning(f'News feed unavailable: {type(e).__name__}')
-
-st.subheader('Humanitarian situation reports')
+st.header('Humanitarian situation reports')
 appname=os.getenv('RELIEFWEB_APPNAME','').strip()
 if not appname:
-    st.info('ReliefWeb requires an approved appname. Set RELIEFWEB_APPNAME in your environment to enable its report feed.')
+    st.info('ReliefWeb is optional. Set an approved RELIEFWEB_APPNAME in your deployment secrets to show humanitarian reports.')
 else:
+    @st.cache_data(ttl=1800,show_spinner=False)
+    def load_reliefweb(name): return fetch_reports(name)
     try:
-        reports=load_relief(appname)
-        for r in reports:
-            st.markdown(f"- [{r['title']}]({r['url']}) · {r['date']}") if r['url'] else st.write(r['title'])
-    except Exception as e:st.warning(f'ReliefWeb unavailable: {type(e).__name__}')
+        reports=load_reliefweb(appname)
+        if not reports:st.write('No reports returned.')
+        for r in reports[:30]:
+            if r['url']:st.markdown(f"- [{r['title']}]({r['url']}) · {r['date']}")
+            else:st.write(r['title'])
+    except Exception as exc:st.warning(f'ReliefWeb reports unavailable ({type(exc).__name__})')
 
-st.subheader('Needs review assistant')
-st.caption('Paste a verified situation-report excerpt. This keyword-based prototype flags topics for human review; it does not establish a shortage or request supplies.')
-report=st.text_area('Situation report excerpt',height=110)
-if report.strip():
-    tags=possible_needs(report)
-    if tags:st.warning('Potential needs mentioned for verification: '+', '.join(tags))
-    else:st.info('No predefined needs phrases found. This does not mean assistance is unnecessary.')
-
-st.subheader('Local alert preferences')
-threshold=st.slider('Notify on USGS magnitude at or above',4.5,8.0,6.0,0.1)
-matching=[e for e in feeds if e['source']=='USGS' and e['magnitude'] is not None and e['magnitude']>=threshold]
-if matching:
-    st.error(f'{len(matching)} currently fetched earthquake record(s) meet your chosen threshold. Check source links and timestamps.')
-else:st.success('No currently fetched USGS events meet this filter, or the feed is unavailable.')
-st.caption('Alerts appear only while this page is open/refreshed. No background notifications, SMS, push alerts or continuous monitoring are implemented.')
-st.caption('Data retrieved: '+datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')+' | Data sources: USGS, GDACS, Environment Agency (England), GDELT; optional ReliefWeb.')
-
-st.caption('Contains Environment Agency flood and river level data from the real-time data API (Beta). This data may not be suitable for safety-critical decisions. For UK emergencies follow official local advice.')
+st.header('What help is being mentioned?')
+st.caption('Paste a trusted report excerpt. Keyword matches are only review prompts, not evidence that a shortage exists.')
+text=st.text_area('Situation report text')
+if text:
+    found=needs(text)
+    st.write('Topics mentioned:',', '.join(found) if found else 'None of the supported phrases detected')
+st.caption('Updated view: '+datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')+' | Contains Environment Agency flood and river level data from the real-time data API (Beta). Always check official safety advice.')
